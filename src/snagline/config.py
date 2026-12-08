@@ -848,6 +848,37 @@ def _validated_cusum_slack(cfg: Config) -> None:
             )
 
 
+def _validate_no_bool_numeric_fields(cfg: Config) -> None:
+    """Reject bool values assigned to numeric fields, before other validation.
+
+    ``bool`` is an ``int`` subclass, so every comparison-based knob validator
+    (`value >= 0`, `0.0 <= value <= 1.0`, ...) accepts `True`/`False` and
+    stores it raw: a bool threshold then folds to 1.0/0.0 in detector math
+    instead of failing loudly. Fields annotated `bool` are legitimate bool
+    knobs and are skipped; every field whose annotation includes `int` or
+    `float` (directly or in a union) must hold a genuine number.
+    """
+    hints = get_type_hints(type(cfg))
+    # Fields with dedicated validators that already reject bools with their
+    # own messages (pinned by tests/test_enforcement_policy.py).
+    _dedicated = frozenset({"halt_timeout_s", "min_severity_for_halt"})
+    for dataclass_field in fields(cfg):
+        if dataclass_field.name in _dedicated:
+            continue
+        if not isinstance(getattr(cfg, dataclass_field.name), bool):
+            continue
+        hint = hints.get(dataclass_field.name)
+        args = get_args(hint) if hint is not None else ()
+        candidates = args if args else (hint,)
+        if bool in candidates:
+            continue
+        if int in candidates or float in candidates:
+            raise ValueError(
+                f"{dataclass_field.name} must be a number, not bool; "
+                f"got {getattr(cfg, dataclass_field.name)!r}"
+            )
+
+
 @dataclass
 class Config:
     # Loop detector
@@ -1140,6 +1171,7 @@ class Config:
     episode_ttl_seconds: float | None = None
 
     def __post_init__(self) -> None:
+        _validate_no_bool_numeric_fields(self)
         # Issue #119: invalid closed-set values are configuration errors and
         # must fail loudly here instead of being silently ignored downstream.
         self.log_format = _validated_log_format(self.log_format)
