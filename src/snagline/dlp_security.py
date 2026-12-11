@@ -355,6 +355,8 @@ def scan_text(
     extra_rules: Sequence[tuple[str, DlpRuleFn]] = (),
 ) -> list[DlpMatch]:
     """Scan string for DLP pattern matches."""
+    if not isinstance(text, str):
+        raise ValueError(f"text must be a string; got {type(text).__name__}")
     if not text:
         return []
 
