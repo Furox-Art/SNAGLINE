@@ -33,6 +33,7 @@ import json
 import logging
 import urllib.request
 from typing import Any
+from urllib.parse import urlsplit
 
 from snagline.risk import (
     SEVERITY_CRITICAL,
@@ -52,6 +53,10 @@ from snagline.sinks.base import (
 )
 
 logger = logging.getLogger("snagline")
+
+# The only host a Slack incoming webhook lives on: Slack posts to
+# ``https://hooks.slack.com/services/...`` and nothing else.
+_SLACK_WEBHOOK_HOST = "hooks.slack.com"
 
 _SEVERITY_ORDER = {
     SEVERITY_INFO: 0,
@@ -85,6 +90,26 @@ class SlackSink:
                 f"webhook_url must be a non-empty Slack webhook URL; "
                 f"got {describe_destination(webhook_url)}. "
                 "An empty destination can never deliver, so every alert fails"
+            )
+        # A Slack webhook lives on one host over one scheme (issue #1041), so a
+        # webhook for another service is setup-time misconfiguration exactly
+        # like an empty one: the POST can never deliver, and the fail-open path
+        # swallows the failure into one log line per alert, forever. Reject it
+        # here, once. Only the scheme and host are named in the message: the
+        # secret is the final path segment (issue #390), so the URL itself must
+        # not be echoed back. A quote or bracket that makes ``urlsplit`` raise
+        # is the same misconfiguration, reported the same way.
+        try:
+            parts = urlsplit(webhook_url)
+            scheme = parts.scheme.strip().lower()
+            host = parts.hostname
+        except ValueError:
+            scheme, host = "", None
+        if scheme != "https" or host != _SLACK_WEBHOOK_HOST:
+            raise ValueError(
+                "webhook_url must be an https URL on hooks.slack.com; got "
+                f"scheme {scheme!r} on host {host!r}. "
+                "A non-Slack host can never deliver to Slack, so every alert fails"
             )
         self._timeout = timeout
         validate_timeout(timeout)
